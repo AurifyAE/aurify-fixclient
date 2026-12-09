@@ -34,8 +34,18 @@ public class SessionLifecycleProperties {
      */
     private int logonAttempts = 2;
 
-    /** Sessions unused for this long are logged out. Zero disables reaping. */
+    /**
+     * Non-trading sessions unused for this long are logged out. Zero disables
+     * reaping. Trading sessions use {@link #tradingIdleTimeoutMinutes}.
+     */
     private int idleTimeoutMinutes = 30;
+
+    /**
+     * Trading sessions unused for this long are logged out. Zero (the default)
+     * keeps them logged on until they fail: a logon costs the next order about
+     * two seconds, and LP trading sessions are meant to stay connected.
+     */
+    private int tradingIdleTimeoutMinutes = 0;
 
     /** How often the reaper looks for idle sessions. */
     private long reaperIntervalMs = 60_000L;

@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.concurrent.TimeUnit;
 
 /** Runs gRPC alongside Spring's HTTP server, on a separate port. */
 @Slf4j
@@ -30,7 +31,12 @@ public class GrpcServerLifecycle implements SmartLifecycle {
         if (server != null) return;
         try {
             NettyServerBuilder builder = NettyServerBuilder.forPort(properties.getPort())
-                    .addService(applyAuth(service));
+                    .addService(applyAuth(service))
+                    // The backend pings an idle connection so it is never set up
+                    // during an order. grpc-java's default (one ping per 5 minutes,
+                    // none without a call open) would answer those pings by closing it.
+                    .permitKeepAliveTime(10, TimeUnit.SECONDS)
+                    .permitKeepAliveWithoutCalls(true);
             applyTls(builder);
             server = builder.build().start();
         } catch (IOException e) {

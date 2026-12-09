@@ -67,6 +67,9 @@ fix-gateway:
     # a slow one. 1 restores single-shot behaviour.
     logon-attempts: ${FIX_LOGON_ATTEMPTS:2}
     idle-timeout-minutes: 30
+    # Trading sessions stay logged on (0) unless set: a logon costs the next
+    # order about two seconds.
+    trading-idle-timeout-minutes: ${FIX_TRADING_IDLE_TIMEOUT_MINUTES:0}
     reaper-interval-ms: 60000
     file-store-path: data/store
     file-log-path: data/log
