@@ -1,7 +1,6 @@
 package com.aurify.fixclient.persistence;
 
 import com.aurify.fixclient.canonical.event.CanonicalEvent;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import quickfix.SessionID;
@@ -9,7 +8,6 @@ import quickfix.SessionID;
 import java.util.Deque;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
-@Slf4j
 @Component
 @ConditionalOnProperty(name = "fix-gateway.persistence.mode", havingValue = "in-memory", matchIfMissing = true)
 public class InMemoryPersistenceAdapter implements PersistenceGateway {
@@ -30,11 +28,6 @@ public class InMemoryPersistenceAdapter implements PersistenceGateway {
     @Override
     public void persistCanonicalEvent(CanonicalEvent event) {
         offer("EVT " + event.provider() + " " + event);
-    }
-
-    @Override
-    public void persistFailedPublish(CanonicalEvent event, Throwable cause) {
-        log.error("Failed publish persisted: event={} cause={}", event, cause.getMessage());
     }
 
     private void offer(String entry) {

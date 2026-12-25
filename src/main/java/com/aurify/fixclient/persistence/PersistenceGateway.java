@@ -9,5 +9,4 @@ public interface PersistenceGateway {
     void persistRawInbound(SessionID sessionId, String rawFix);
     void persistRawOutbound(SessionID sessionId, String rawFix);
     void persistCanonicalEvent(CanonicalEvent event);
-    void persistFailedPublish(CanonicalEvent event, Throwable cause);
 }

@@ -77,9 +77,7 @@ com.yourorg.fixgateway
 │       └── FxCubicValidationRules.java
 ├── pipeline/
 │   ├── InboundMessageQueue.java              (Reactor Sinks-backed)
-│   ├── OutboundRequestQueue.java
 │   ├── InboundProcessingPipeline.java
-│   ├── OutboundDispatchPipeline.java
 │   └── BackpressureConfig.java
 ├── dispatch/
 │   ├── OutboundFixDispatchService.java
@@ -171,7 +169,7 @@ The one addition specific to this domain: **two parallel pipelines**, not one �
 
         ────────────────────── outbound (trading only, typically) ──────────────────────
 
-  Caller/API → CanonicalOrderRequest → OutboundRequestQueue → OutboundDispatchPipeline
+  Caller (gRPC) → CanonicalOrderRequest → OutboundFixDispatchService.dispatchOrThrow
                                                                      │
                                                      resolve ProviderAdapter + Session
                                                                      │
@@ -261,7 +259,6 @@ public interface PersistenceGateway {
     void persistRawInbound(SessionID sessionId, String rawFix);
     void persistRawOutbound(SessionID sessionId, String rawFix);
     void persistCanonicalEvent(CanonicalEvent event);
-    void persistFailedPublish(CanonicalEvent event, Throwable cause);
 }
 ```
 
@@ -328,9 +325,8 @@ No business logic ever executes on the QuickFIX network thread — `fromApp` doe
 ## 6. Outgoing Request Flow
 
 ```
-Caller (REST/internal) → CanonicalOrderRequest { provider, clOrdId, symbol, side, qty, ordType, price?, ... }
-   → OutboundRequestQueue.offer(request)             // Reactor Sinks, bounded, backpressure-aware
-   → OutboundDispatchPipeline (subscriber)
+Caller (gRPC) → CanonicalOrderRequest { provider, clOrdId, symbol, side, qty, ordType, price?, ... }
+   → OutboundFixDispatchService.dispatchOrThrow       // synchronous; a failure reaches the caller
        → ProviderAdapterRegistry.resolve(request.provider())
        → adapter.validateOutbound(request)            // e.g. FXCubic: reject if ordType=Limit and price missing,
                                                         //   or if TIF != IOC (spec only supports IOC)
@@ -340,7 +336,7 @@ Caller (REST/internal) → CanonicalOrderRequest { provider, clOrdId, symbol, si
            - sets HandInst=1, TimeInForce=3 (IOC) always
        → Session.sendToTarget(fixMessage, sessionId)
        → on success: persist + publish CanonicalSessionEvent(SENT)
-       → on failure: Resilience4j retry policy → circuit breaker → persist failed publish
+       → on failure: Resilience4j retry policy → circuit breaker → the error goes back to the caller
 ```
 
 `NewOrderDispatcher`, `CancelDispatcher`, `MarketDataSubscriptionDispatcher`, `OrderStatusRequestDispatcher` are separate classes implementing a common `OutboundFixDispatcher<T extends CanonicalOutboundRequest>` — no giant switch statement; `OutboundFixDispatchService` picks the dispatcher by request type via a `Map<Class<?>, OutboundFixDispatcher<?>>` built at startup.
@@ -426,7 +422,6 @@ fix-gateway:
 
   pipeline:
     inbound-queue-capacity: 10000
-    outbound-queue-capacity: 5000
     overflow-strategy: DROP_OLDEST   # market-data queues; trading queues use ERROR
   persistence:
     mode: jdbc                       # in-memory | jdbc
@@ -463,7 +458,7 @@ Tables (JDBC):
   failed_publish(id, event_type, payload_json, error_message, retry_count, created_at)
 ```
 
-Persistence is entirely optional per environment (`persistence.mode: in-memory` for dev) and asynchronous — writes happen inside `InboundProcessingPipeline`/`OutboundDispatchPipeline`, never inline with FIX I/O, never able to block a session thread.
+Persistence is entirely optional per environment (`persistence.mode: in-memory` for dev) and asynchronous — writes happen inside `InboundProcessingPipeline`/`OutboundFixDispatchService`, never inline with FIX I/O, never able to block a session thread.
 
 ---
 
@@ -485,7 +480,7 @@ Persistence is entirely optional per environment (`persistence.mode: in-memory` 
 5. Add `ProviderSessionRegistry`, `DirectSessionControlService`, admin controllers — session start/stop/sequence control.
 6. Add `GatewayEventPublisher` + Actuator health/metrics.
 7. Add `PersistenceGateway` with in-memory adapter, then JDBC adapter.
-8. Add Resilience4j circuit breaker/retry around `OutboundDispatchPipeline` and any downstream publish.
+8. Add Resilience4j circuit breaker/retry around `OutboundFixDispatchService` and any downstream publish.
 9. Add `FxCubicStartupWorkflow` (post-logon MD subscription) driven by YAML.
 10. Generalize: extract a second dummy provider adapter (even a stub) to prove `LiquidityProviderAdapter` abstraction actually holds with zero shared-service changes — this is the real test of the design, do it before declaring FXCubic "done."
 11. Swap in real PrimeXM spec once available; add `PrimeXmProviderAdapter` following the exact same steps 1–9 pattern.

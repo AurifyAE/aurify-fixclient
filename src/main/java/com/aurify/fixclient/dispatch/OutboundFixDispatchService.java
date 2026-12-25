@@ -30,17 +30,8 @@ public class OutboundFixDispatchService {
     private final PersistenceGateway persistenceGateway;
     private final CircuitBreakerRegistry circuitBreakerRegistry;
 
-    public void dispatch(CanonicalOutboundRequest request, OutboundPolicy policy,
-                         SessionID sessionId, String lpAccountId) {
-        try {
-            dispatchOrThrow(request, policy, sessionId, lpAccountId);
-        } catch (RuntimeException e) {
-            log.error("Outbound dispatch failed for LP account {}", lpAccountId, e);
-            persistenceGateway.persistFailedPublish(null, e);
-        }
-    }
-
-    /** Synchronous send path used by request/response adapters such as gRPC. */
+    /** The only send path. It is synchronous and throws, so no failed order is
+     *  ever swallowed. */
     public void dispatchOrThrow(CanonicalOutboundRequest request, OutboundPolicy policy,
                                 SessionID sessionId, String lpAccountId) {
         Optional<LiquidityProviderAdapter> adapterOpt = adapterRegistry.resolve(request.provider());
