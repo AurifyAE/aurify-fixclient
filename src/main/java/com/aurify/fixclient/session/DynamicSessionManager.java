@@ -12,11 +12,14 @@ import quickfix.Session;
 import quickfix.SessionID;
 import quickfix.SessionSettings;
 import quickfix.SocketInitiator;
+import quickfix.mina.initiator.AbstractSocketInitiator;
 import quickfix.mina.initiator.IoSessionInitiator;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -256,18 +259,24 @@ public class DynamicSessionManager {
     }
 
     /**
-     * Stops the reconnect task bound to this SessionID.
+     * Stops the reconnect task bound to this SessionID and forgets it.
      *
      * {@code IoSessionInitiator.stop()} is package-private in QuickFIX/J and
      * there is no public equivalent short of stopping the whole initiator,
-     * which would drop every other LP's session too.
+     * which would drop every other LP's session too. Nothing in QuickFIX/J
+     * removes it from the initiator set either, which is private.
      */
     private void stopReconnectTask(SessionID sessionId) {
         try {
+            Field field = AbstractSocketInitiator.class.getDeclaredField("initiators");
+            field.setAccessible(true);
+            Set<?> initiators = (Set<?>) field.get(socketInitiator);
+            // A concurrent set, so removing while iterating its view is safe.
             for (IoSessionInitiator sessionInitiator : socketInitiator.getInitiators()) {
                 if (!sessionId.equals(sessionInitiator.getSessionID())) {
                     continue;
                 }
+                initiators.remove(sessionInitiator);
                 Method stop = IoSessionInitiator.class.getDeclaredMethod("stop");
                 stop.setAccessible(true);
                 stop.invoke(sessionInitiator);

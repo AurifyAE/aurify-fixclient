@@ -198,6 +198,19 @@ class DynamicSessionManagerTest {
         assertEquals(2, acceptorLogons.get());
     }
 
+    /** AES-3200: every closed session used to leave its initiator behind for the life of the process. */
+    @Test
+    void aClosedSessionLeavesNoInitiatorBehind() {
+        for (int i = 0; i < 2; i++) {
+            SessionID sessionId = manager.ensureSession(spec("fp-1"), SessionRole.TRADING).sessionId();
+
+            manager.closeSession("acct-1", SessionRole.TRADING);
+
+            assertEquals(0, initiator.getInitiators().stream()
+                    .filter(io -> sessionId.equals(io.getSessionID())).count());
+        }
+    }
+
     @Test
     void aSecondAccountReusingTheSameCompIdsIsRefusedImmediately() {
         manager.ensureSession(spec("fp-1"), SessionRole.TRADING);
