@@ -13,8 +13,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import quickfix.*;
+import quickfix.field.ClOrdID;
 import quickfix.field.MsgType;
 import quickfix.field.Password;
+import quickfix.field.PossDupFlag;
 import quickfix.field.Text;
 import quickfix.field.Username;
 
@@ -117,6 +119,14 @@ public class GatewayFixApplication implements Application {
 
     @Override
     public void toApp(Message message, SessionID sessionId) throws DoNotSend {
+        // A resent order is a second trade, minutes after the caller gave up on
+        // the first. DoNotSend makes QuickFIX/J gap fill its sequence number.
+        if (MsgType.ORDER_SINGLE.equals(message.getHeader().getOptionalString(MsgType.FIELD).orElse(null))
+                && "Y".equals(message.getHeader().getOptionalString(PossDupFlag.FIELD).orElse(null))) {
+            log.warn("Not resending an order on {}, ClOrdID={}", sessionId,
+                    message.getOptionalString(ClOrdID.FIELD).orElse("?"));
+            throw new DoNotSend();
+        }
         logDirection(message, sessionId, FixMessageDirection.OUTBOUND_APP);
     }
 

@@ -1,14 +1,30 @@
 package com.aurify.fixclient.grpc;
 
+import aurify.lphedge.v1.FixSession;
 import aurify.lphedge.v1.SessionStatusRequest;
 import aurify.lphedge.v1.SessionStatusResponse;
 import aurify.lphedge.v1.SubmitMarketOrderRequest;
+import aurify.lphedge.v1.SubmitMarketOrderResponse;
+import com.aurify.fixclient.canonical.event.CanonicalEvent;
+import com.aurify.fixclient.canonical.event.CanonicalOutboundRequest;
+import com.aurify.fixclient.dispatch.OutboundFixDispatchService;
+import com.aurify.fixclient.provider.LiquidityProviderAdapter;
+import com.aurify.fixclient.provider.OutboundPolicy;
+import com.aurify.fixclient.provider.ProviderAdapterRegistry;
+import com.aurify.fixclient.provider.ProviderCapabilities;
+import com.aurify.fixclient.provider.ValidationResult;
+import com.aurify.fixclient.session.DirectSessionControlService;
+import com.aurify.fixclient.session.LpSessionRegistry;
+import com.aurify.fixclient.session.LpSessionSpec;
 import com.aurify.fixclient.session.DynamicSessionManager;
 import com.aurify.fixclient.session.LpSessionEntry;
 import com.aurify.fixclient.session.SessionRole;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.grpc.stub.StreamObserver;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 
+import quickfix.Message;
 import quickfix.SessionID;
 
 import java.math.BigDecimal;
@@ -146,5 +162,60 @@ class LpHedgeGatewayServiceTest {
                 });
 
         assertEquals("", answers.get(0).getSpecFingerprint());
+    }
+
+    /** AES-3200: nothing reached Session.sendToTarget, so the order certainly does not exist at the LP. */
+    @Test
+    void anOrderThatFailsBeforeTheSendIsAnsweredFixNotSent() {
+        assertEquals("FIX_NOT_SENT", submitThroughRealDispatch(List.of()));
+    }
+
+    /** Once the send was attempted the message may be stored and sent later: unknown, not "not sent". */
+    @Test
+    void anOrderThatFailsAtTheSendStaysFixSendFailed() {
+        assertEquals("FIX_SEND_FAILED", submitThroughRealDispatch(List.of(new StubAdapter())));
+    }
+
+    private String submitThroughRealDispatch(List<LiquidityProviderAdapter> adapters) {
+        DynamicSessionManager sessions = new DynamicSessionManager(null, null, null, null, null, null) {
+            @Override
+            public LpSessionEntry ensureSession(LpSessionSpec spec, SessionRole role) {
+                return new LpSessionEntry(spec.lpAccountId(), role,
+                        new SessionID("FIX.4.3", "NOBODY", "NOWHERE"), "fxcubic", "");
+            }
+        };
+        LpHedgeGatewayService service = new LpHedgeGatewayService(
+                new OutboundFixDispatchService(new ProviderAdapterRegistry(adapters, new LpSessionRegistry()),
+                        null, CircuitBreakerRegistry.ofDefaults()),
+                new PendingOrderRegistry(), new GrpcGatewayProperties(), sessions,
+                null, null, null, new OrderLatencyTracker(new SimpleMeterRegistry()));
+        List<SubmitMarketOrderResponse> answers = new ArrayList<>();
+
+        service.submitMarketOrder(
+                request().setQuantity(1).setSession(aurify.lphedge.v1.LpSessionSpec.newBuilder()
+                        .setLpAccountId("LP-1").setProvider("fxcubic")
+                        .setTrading(FixSession.newBuilder().setHost("127.0.0.1").setPort(1)
+                                .setSenderCompId("NOBODY").setTargetCompId("NOWHERE"))).build(),
+                new StreamObserver<>() {
+                    @Override public void onNext(SubmitMarketOrderResponse value) { answers.add(value); }
+                    @Override public void onError(Throwable t) { throw new AssertionError(t); }
+                    @Override public void onCompleted() { }
+                });
+
+        return answers.get(0).getErrorCode();
+    }
+
+    /** Passes validation and builds an empty message: enough to reach the send. */
+    private static final class StubAdapter implements LiquidityProviderAdapter {
+        @Override public String providerName() { return "fxcubic"; }
+        @Override public ProviderCapabilities capabilities() { return null; }
+        @Override public CanonicalEvent mapIncoming(Message message, SessionID sessionId) { return null; }
+        @Override public Message buildOutgoing(CanonicalOutboundRequest request, OutboundPolicy policy,
+                                               SessionID sessionId) { return new Message(); }
+        @Override public void onPostLogonStartup(SessionID sessionId, DirectSessionControlService control) { }
+        @Override public ValidationResult validateOutbound(CanonicalOutboundRequest request, OutboundPolicy policy) {
+            return ValidationResult.ok();
+        }
+        @Override public String normalizeSymbol(String rawSymbol, OutboundPolicy policy) { return rawSymbol; }
     }
 }

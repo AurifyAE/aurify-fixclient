@@ -137,7 +137,8 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
                     timeline.markSent();
                 } catch (RuntimeException e) {
                     pendingOrders.discard(request.getIdempotencyKey(), clOrdId);
-                    observer.onNext(failure("FIX_SEND_FAILED", e.getMessage()));
+                    observer.onNext(failure(e instanceof OutboundFixDispatchService.SendAttemptedException
+                            ? "FIX_SEND_FAILED" : "FIX_NOT_SENT", e.getMessage()));
                     observer.onCompleted();
                     latencyTracker.finish(timeline, "send_failed");
                     return CompletableFuture.completedFuture(null);
