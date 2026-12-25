@@ -49,10 +49,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The gateway's only inbound contract.
@@ -78,9 +81,29 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
     private final PricingSessionSubscribers pricingSubscribers;
     private final OrderLatencyTracker latencyTracker;
 
+    /** Orders not yet answered: a shutdown waits for these. */
+    private final AtomicInteger openSubmits = new AtomicInteger();
+
+    int openSubmits() {
+        return openSubmits.get();
+    }
+
     @Override
     public void submitMarketOrder(SubmitMarketOrderRequest request,
                                   StreamObserver<SubmitMarketOrderResponse> observer) {
+        openSubmits.incrementAndGet();
+        CompletionStage<?> answered = CompletableFuture.completedFuture(null);
+        try {
+            answered = submit(request, observer);
+        } finally {
+            // Also runs when writing the answer fails, e.g. the caller has gone.
+            answered.whenComplete((ignored, error) -> openSubmits.decrementAndGet());
+        }
+    }
+
+    /** The returned stage completes once the answer has been written. */
+    private CompletionStage<?> submit(SubmitMarketOrderRequest request,
+                                      StreamObserver<SubmitMarketOrderResponse> observer) {
         long receivedNanos = System.nanoTime();
         long receivedEpochMs = System.currentTimeMillis();
         log.info("Received SubmitMarketOrder: {}", redacted(request));
@@ -117,13 +140,13 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
                     observer.onNext(failure("FIX_SEND_FAILED", e.getMessage()));
                     observer.onCompleted();
                     latencyTracker.finish(timeline, "send_failed");
-                    return;
+                    return CompletableFuture.completedFuture(null);
                 }
             }
 
             OrderLatencyTracker.Timeline ownTimeline = timeline;
             long timeoutMs = timeoutMs();
-            registration.getFuture().orTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            return registration.getFuture().orTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                     .whenComplete((report, error) -> {
                         if (error != null) {
                             log.warn("SubmitMarketOrder {} did not settle within {}ms: {}",
@@ -150,6 +173,7 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
             observer.onError(Status.INTERNAL.withDescription("Unable to submit market order")
                     .withCause(e).asRuntimeException());
         }
+        return CompletableFuture.completedFuture(null);
     }
 
     /** Connectivity check: logs on without sending an order. */

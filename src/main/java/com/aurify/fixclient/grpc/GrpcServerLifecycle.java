@@ -22,6 +22,9 @@ import java.util.concurrent.TimeUnit;
 @Component
 @RequiredArgsConstructor
 public class GrpcServerLifecycle implements SmartLifecycle {
+    /** Above the order timeout, below Spring's 30 s limit for one shutdown phase. */
+    private static final long DRAIN_MS = 25_000L;
+
     private final LpHedgeGatewayService service;
     private final GrpcGatewayProperties properties;
     private volatile Server server;
@@ -110,7 +113,35 @@ public class GrpcServerLifecycle implements SmartLifecycle {
         }
     }
 
-    @Override public synchronized void stop() { if (server != null) { server.shutdown(); server = null; } }
+    /** The bound port: differs from the configured one only when that is 0. */
+    int port() { return server.getPort(); }
+
+    /**
+     * Refuses new calls, lets open orders answer, then cuts what is left (the
+     * report and quote streams never end by themselves). The FIX sessions are
+     * closed later, at bean destruction, so the LP's reports still arrive.
+     */
+    @Override
+    public synchronized void stop() {
+        if (server == null) return;
+        server.shutdown();
+        try {
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DRAIN_MS);
+            while (service.openSubmits() > 0 && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            if (service.openSubmits() > 0) {
+                log.warn("Stopping with {} order(s) still unanswered", service.openSubmits());
+            }
+            server.shutdownNow();
+            server.awaitTermination(1, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            server.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+        server = null;
+    }
+
     @Override public boolean isRunning() { return server != null && !server.isShutdown(); }
     @Override public boolean isAutoStartup() { return true; }
     @Override public int getPhase() { return Integer.MAX_VALUE; }
