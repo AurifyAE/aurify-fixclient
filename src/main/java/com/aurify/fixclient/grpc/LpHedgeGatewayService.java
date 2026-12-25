@@ -34,6 +34,7 @@ import com.aurify.fixclient.session.SessionRole;
 import com.aurify.fixclient.session.SessionState;
 import com.google.protobuf.TextFormat;
 import io.grpc.Context;
+import io.grpc.Deadline;
 import io.grpc.Status;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
@@ -71,6 +72,8 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
 
     /** Headroom kept back from the caller's deadline so our answer wins the race. */
     private static final long RESPONSE_MARGIN_MS = 500L;
+    /** Less than this left on the caller's deadline and the order is not sent. */
+    private static final long MIN_SEND_DEADLINE_MS = 1_000L;
 
     private final OutboundFixDispatchService dispatchService;
     private final PendingOrderRegistry pendingOrders;
@@ -101,6 +104,13 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
         }
     }
 
+    /** The caller has cancelled, or has too little deadline left to hear an answer. */
+    private static boolean callerGaveUp() {
+        Deadline deadline = Context.current().getDeadline();
+        return Context.current().isCancelled()
+                || (deadline != null && deadline.timeRemaining(TimeUnit.MILLISECONDS) < MIN_SEND_DEADLINE_MS);
+    }
+
     /** The returned stage completes once the answer has been written. */
     private CompletionStage<?> submit(SubmitMarketOrderRequest request,
                                       StreamObserver<SubmitMarketOrderResponse> observer) {
@@ -127,6 +137,14 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
             // waits on the original and would only distort the stages.
             OrderLatencyTracker.Timeline timeline = null;
             if (registration.isOwner()) {
+                // Checked by the owner only: a duplicate of an order already at
+                // the LP must never be told it was not sent.
+                if (callerGaveUp()) {
+                    pendingOrders.discard(request.getIdempotencyKey(), clOrdId);
+                    observer.onNext(failure("FIX_NOT_SENT", "Caller cancelled or out of time before the send"));
+                    observer.onCompleted();
+                    return CompletableFuture.completedFuture(null);
+                }
                 timeline = latencyTracker.start(clOrdId, spec.provider(), receivedNanos, sessionReadyNanos, coldSession);
                 try {
                     dispatchService.dispatchOrThrow(
