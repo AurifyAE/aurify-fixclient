@@ -196,8 +196,9 @@ public class FxCubicIncomingMapper {
         return switch (execType) {
             case ExecType.NEW -> CanonicalExecType.NEW;
             case ExecType.PENDING_NEW -> CanonicalExecType.PENDING_NEW;
-            case ExecType.FILL -> CanonicalExecType.FILL;
-            case ExecType.REJECTED -> CanonicalExecType.REJECTED;
+            case ExecType.TRADE, ExecType.FILL, ExecType.PARTIAL_FILL -> CanonicalExecType.FILL;
+            case ExecType.CANCELED, ExecType.EXPIRED -> CanonicalExecType.CANCELLED;
+            case ExecType.REJECTED, ExecType.STOPPED -> CanonicalExecType.REJECTED;
             default -> CanonicalExecType.UNKNOWN;
         };
     }
@@ -206,8 +207,10 @@ public class FxCubicIncomingMapper {
         return switch (ordStatus) {
             case OrdStatus.NEW -> CanonicalOrdStatus.NEW;
             case OrdStatus.PENDING_NEW -> CanonicalOrdStatus.PENDING_NEW;
+            case OrdStatus.PARTIALLY_FILLED -> CanonicalOrdStatus.PARTIALLY_FILLED;
             case OrdStatus.FILLED -> CanonicalOrdStatus.FILLED;
-            case OrdStatus.REJECTED -> CanonicalOrdStatus.REJECTED;
+            case OrdStatus.CANCELED, OrdStatus.EXPIRED, OrdStatus.DONE_FOR_DAY -> CanonicalOrdStatus.CANCELLED;
+            case OrdStatus.REJECTED, OrdStatus.STOPPED -> CanonicalOrdStatus.REJECTED;
             default -> CanonicalOrdStatus.UNKNOWN;
         };
     }
