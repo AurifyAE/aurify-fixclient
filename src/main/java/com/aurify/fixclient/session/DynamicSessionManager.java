@@ -130,6 +130,18 @@ public class DynamicSessionManager {
         }
     }
 
+    /** Closes every session, of any LP account or role, holding this comp ID pair. */
+    public boolean closeByCompIds(String senderCompId, String targetCompId) {
+        boolean closed = false;
+        for (LpSessionEntry entry : lpSessionRegistry.all()) {
+            if (senderCompId.equals(entry.sessionId().getSenderCompID())
+                    && targetCompId.equals(entry.sessionId().getTargetCompID())) {
+                closed |= closeSession(entry.lpAccountId(), entry.role());
+            }
+        }
+        return closed;
+    }
+
     private Object lockFor(String lpAccountId, SessionRole role) {
         return locks.computeIfAbsent(lpAccountId + "#" + role.name(), k -> new Object());
     }

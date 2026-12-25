@@ -1,5 +1,6 @@
 package com.aurify.fixclient.grpc;
 
+import aurify.lphedge.v1.CloseSessionRequest;
 import aurify.lphedge.v1.FixSession;
 import aurify.lphedge.v1.SessionStatusRequest;
 import aurify.lphedge.v1.SessionStatusResponse;
@@ -162,6 +163,50 @@ class LpHedgeGatewayServiceTest {
                 });
 
         assertEquals("", answers.get(0).getSpecFingerprint());
+    }
+
+    @Test
+    void closeSessionByAccountAloneClosesOnlyItsTradingSession() {
+        assertEquals(List.of("LP-1 TRADING"), closedBy(CloseSessionRequest.newBuilder()));
+    }
+
+    @Test
+    void closeSessionWithAllRolesAlsoClosesThePricingSession() {
+        assertEquals(List.of("LP-1 TRADING", "LP-1 PRICING"),
+                closedBy(CloseSessionRequest.newBuilder().setAllRoles(true)));
+    }
+
+    /** AES-3200: credentials moved to another LP account must not stay held by the old one. */
+    @Test
+    void closeSessionWithCompIdsClosesWhicheverAccountHoldsThem() {
+        assertEquals(List.of("LP-1 TRADING", "OLD TRADING"), closedBy(CloseSessionRequest.newBuilder()
+                .setSenderCompId("MOVED_SENDER").setTargetCompId("MOVED_TARGET")));
+    }
+
+    /** The "LP-1 TRADING" style names of the sessions one CloseSession call asked to close. */
+    private List<String> closedBy(CloseSessionRequest.Builder request) {
+        LpSessionRegistry registry = new LpSessionRegistry();
+        registry.put(new LpSessionEntry("OLD", SessionRole.TRADING,
+                new SessionID("FIX.4.3", "MOVED_SENDER", "MOVED_TARGET"), "fxcubic", ""));
+        registry.put(new LpSessionEntry("OTHER", SessionRole.TRADING,
+                new SessionID("FIX.4.3", "MOVED_SENDER", "ANOTHER_TARGET"), "fxcubic", ""));
+        List<String> closed = new ArrayList<>();
+        DynamicSessionManager sessions = new DynamicSessionManager(null, null, null, null, registry, null) {
+            @Override
+            public boolean closeSession(String lpAccountId, SessionRole role) {
+                closed.add(lpAccountId + " " + role);
+                return true;
+            }
+        };
+
+        new LpHedgeGatewayService(null, null, null, sessions, null, null, null, null)
+                .closeSession(request.setLpAccountId("LP-1").build(), new StreamObserver<>() {
+                    @Override public void onNext(SessionStatusResponse value) { }
+                    @Override public void onError(Throwable t) { throw new AssertionError(t); }
+                    @Override public void onCompleted() { }
+                });
+
+        return closed;
     }
 
     /** AES-3200: nothing reached Session.sendToTarget, so the order certainly does not exist at the LP. */

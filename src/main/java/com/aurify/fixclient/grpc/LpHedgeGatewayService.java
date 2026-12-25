@@ -445,6 +445,12 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
     public void closeSession(CloseSessionRequest request, StreamObserver<SessionStatusResponse> observer) {
         log.info("Received CloseSession: {}", TextFormat.printer().shortDebugString(request));
         boolean closed = sessionManager.closeSession(request.getLpAccountId(), SessionRole.TRADING);
+        if (request.getAllRoles()) {
+            closed |= sessionManager.closeSession(request.getLpAccountId(), SessionRole.PRICING);
+        }
+        if (!request.getSenderCompId().isBlank() && !request.getTargetCompId().isBlank()) {
+            closed |= sessionManager.closeByCompIds(request.getSenderCompId(), request.getTargetCompId());
+        }
         observer.onNext(SessionStatusResponse.newBuilder()
                 .setSuccess(closed)
                 .setLpAccountId(request.getLpAccountId())

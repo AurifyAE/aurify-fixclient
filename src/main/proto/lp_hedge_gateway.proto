@@ -5,7 +5,6 @@ package aurify.lphedge.v1;
 option java_multiple_files = true;
 option java_package = "aurify.lphedge.v1";
 option java_outer_classname = "LpHedgeGatewayProto";
-
 service LpHedgeGateway {
   // Submit a market order. If no live FIX session exists for the LP account in
   // `session`, the gateway logs on first, then sends the order.
@@ -219,6 +218,13 @@ message SessionStatusRequest {
 
 message CloseSessionRequest {
   string lp_account_id = 1;
+  // Optional. When both are set, every session (any LP account, any role)
+  // holding this SenderCompID/TargetCompID pair is closed as well - used to
+  // free credentials still held by a deleted or reassigned LP account.
+  string sender_comp_id = 2;
+  string target_comp_id = 3;
+  // Optional. Also close the PRICING session for lp_account_id, not only TRADING.
+  bool all_roles = 4;
 }
 
 message SessionStatusResponse {
