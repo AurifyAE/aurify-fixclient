@@ -628,7 +628,6 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
                 .setLpAccountId(lpAccountId)
                 .setState(entry.state().name())
                 .setSessionId(entry.sessionId().toString())
-                .setSpecFingerprint(entry.specFingerprint())
                 .setLoggedOnAtEpochMs(entry.loggedOnAtEpochMs())
                 .setLastUsedAtEpochMs(entry.lastUsedAtEpochMs())
                 .build();

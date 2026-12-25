@@ -21,7 +21,7 @@ public record EnsureSessionRequest(
         Long maxOrderSize,
         Double maxPositionPerSymbol,
         Double maxTotalExposure,
-        String specFingerprint,
+        String specFingerprint,   // ignored: always derived here
         String account,
         String partyId,
         String deliverToCompId
@@ -72,11 +72,7 @@ public record EnsureSessionRequest(
                 maxOrderSize == null ? 0L : maxOrderSize,
                 maxPositionPerSymbol == null ? 0D : maxPositionPerSymbol,
                 maxTotalExposure == null ? 0D : maxTotalExposure,
-                // Without a caller-supplied fingerprint every call would look
-                // unchanged, so derive one from the connection fields.
-                specFingerprint == null || specFingerprint.isBlank()
-                        ? derivedFingerprint(session)
-                        : specFingerprint,
+                derivedFingerprint(session),
                 account,
                 partyId,
                 null,  // admin session-control endpoints are trading-only

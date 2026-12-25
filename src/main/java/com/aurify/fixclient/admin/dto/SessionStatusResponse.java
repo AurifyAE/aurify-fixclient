@@ -11,7 +11,6 @@ public class SessionStatusResponse {
     String role;
     String state;
     String sessionId;
-    String specFingerprint;
     boolean loggedOn;
     int nextInboundSeqNum;
     int nextOutboundSeqNum;

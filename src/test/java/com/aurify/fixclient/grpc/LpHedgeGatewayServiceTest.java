@@ -1,9 +1,19 @@
 package com.aurify.fixclient.grpc;
 
+import aurify.lphedge.v1.SessionStatusRequest;
+import aurify.lphedge.v1.SessionStatusResponse;
 import aurify.lphedge.v1.SubmitMarketOrderRequest;
+import com.aurify.fixclient.session.DynamicSessionManager;
+import com.aurify.fixclient.session.LpSessionEntry;
+import com.aurify.fixclient.session.SessionRole;
+import io.grpc.stub.StreamObserver;
 import org.junit.jupiter.api.Test;
 
+import quickfix.SessionID;
+
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -111,5 +121,30 @@ class LpHedgeGatewayServiceTest {
                 request().setQuantityDecimal("1000000").setMaxQuantity("").build());
 
         assertEquals(new BigDecimal("1000000"), qty);
+    }
+
+    /** AES-3200: the fingerprint is a digest of the FIX password and must not leave the gateway. */
+    @Test
+    void sessionStatusCarriesNoFingerprint() {
+        LpSessionEntry entry = new LpSessionEntry("LP-1", SessionRole.TRADING,
+                new SessionID("FIX.4.3", "SENDER", "TARGET"), "fxcubic", "digest-of-the-password");
+        DynamicSessionManager sessions = new DynamicSessionManager(null, null, null, null, null, null) {
+            @Override
+            public LpSessionEntry statusOf(String lpAccountId, SessionRole role) {
+                return entry;
+            }
+        };
+        LpHedgeGatewayService service =
+                new LpHedgeGatewayService(null, null, null, sessions, null, null, null, null);
+        List<SessionStatusResponse> answers = new ArrayList<>();
+
+        service.getSessionStatus(SessionStatusRequest.newBuilder().setLpAccountId("LP-1").build(),
+                new StreamObserver<>() {
+                    @Override public void onNext(SessionStatusResponse value) { answers.add(value); }
+                    @Override public void onError(Throwable t) { throw new AssertionError(t); }
+                    @Override public void onCompleted() { }
+                });
+
+        assertEquals("", answers.get(0).getSpecFingerprint());
     }
 }
