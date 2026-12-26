@@ -332,6 +332,8 @@ mvn spring-boot:run   # HTTP 8080, gRPC 9090
 No credentials or LP hosts are needed to start — the gateway boots with zero
 sessions and reports healthy. Establish a session with the `EnsureSession` RPC,
 or over HTTP with `POST /admin/sessions` (same body, for curl and Postman).
+The HTTP port has no authentication and listens on `127.0.0.1` only;
+`FIX_GATEWAY_HTTP_BIND` widens it, which is safe only behind a firewall.
 
 A Postman collection covering both this gateway and the Node side is at
 `../docs/postman/Aurify-LP-FIX-Gateway.postman_collection.json`.

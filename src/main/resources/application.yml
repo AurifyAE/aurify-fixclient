@@ -1,5 +1,7 @@
 server:
   port: 8080
+  # The admin API has no authentication. Widen only behind a firewall.
+  address: ${FIX_GATEWAY_HTTP_BIND:127.0.0.1}
 
 spring:
   autoconfigure:
@@ -85,7 +87,6 @@ fix-gateway:
 
   pipeline:
     inbound-queue-capacity: 10000
-    outbound-queue-capacity: 5000
     overflow-strategy: DROP_OLDEST
 
   persistence:

@@ -28,13 +28,13 @@ public final class LpSessionSpecMapper {
         LpSessionSpec.FixSessionSpec trading = toDomain(proto.getTrading());
         Set<String> allowedSymbols = new LinkedHashSet<>(proto.getAllowedSymbolsList());
 
-        String fingerprint = proto.getSpecFingerprint().isBlank()
-                ? fingerprintOf(proto)   // caller did not supply one; derive it so
-                : proto.getSpecFingerprint(); // credential edits still force a relogon
+        // The caller's spec_fingerprint / pricing_fingerprint are ignored: a stale
+        // one would keep an old session alive after the credentials changed.
+        String fingerprint = fingerprintOf(proto);
 
         // Pricing is optional: most LP accounts have no pricing session.
         LpSessionSpec.FixSessionSpec pricing = proto.hasPricing() ? toDomain(proto.getPricing()) : null;
-        String pricingFingerprint = proto.getPricingFingerprint();
+        String pricingFingerprint = proto.hasPricing() ? fingerprintOf(proto, proto.getPricing()) : "";
 
         return new LpSessionSpec(
                 proto.getLpAccountId(),
@@ -76,7 +76,10 @@ public final class LpSessionSpecMapper {
      * enforced per order and must not churn live sessions.
      */
     static String fingerprintOf(aurify.lphedge.v1.LpSessionSpec proto) {
-        FixSession t = proto.getTrading();
+        return fingerprintOf(proto, proto.getTrading());
+    }
+
+    private static String fingerprintOf(aurify.lphedge.v1.LpSessionSpec proto, FixSession t) {
         String material = String.join("|",
                 proto.getProvider(),
                 proto.getFixVersion(),

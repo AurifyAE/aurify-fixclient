@@ -5,7 +5,6 @@ package aurify.lphedge.v1;
 option java_multiple_files = true;
 option java_package = "aurify.lphedge.v1";
 option java_outer_classname = "LpHedgeGatewayProto";
-
 service LpHedgeGateway {
   // Submit a market order. If no live FIX session exists for the LP account in
   // `session`, the gateway logs on first, then sends the order.
@@ -76,7 +75,7 @@ message LpSessionSpec {
   int64  max_order_size = 6;
   double max_position_per_symbol = 7;
   double max_total_exposure = 8;
-  string spec_fingerprint = 9;          // caller-computed; change forces relogon
+  string spec_fingerprint = 9;          // ignored: the gateway derives its own
 
   // The account identifier AT THE LIQUIDITY PROVIDER, sent as FIX tag 1.
   // Not lp_account_id: that is our own key and means nothing to the venue.
@@ -95,7 +94,7 @@ message LpSessionSpec {
 
   // Fingerprint over the pricing session's fields only - kept separate from
   // spec_fingerprint so editing/adding pricing config never forces a relogon
-  // of the trading session, and vice versa.
+  // of the trading session, and vice versa. Ignored: the gateway derives its own.
   string pricing_fingerprint = 13;
 
   // DeliverToCompID (tag 128): the provider organization behind a multi-LP
@@ -219,6 +218,13 @@ message SessionStatusRequest {
 
 message CloseSessionRequest {
   string lp_account_id = 1;
+  // Optional. When both are set, every session (any LP account, any role)
+  // holding this SenderCompID/TargetCompID pair is closed as well - used to
+  // free credentials still held by a deleted or reassigned LP account.
+  string sender_comp_id = 2;
+  string target_comp_id = 3;
+  // Optional. Also close the PRICING session for lp_account_id, not only TRADING.
+  bool all_roles = 4;
 }
 
 message SessionStatusResponse {
@@ -226,7 +232,7 @@ message SessionStatusResponse {
   string lp_account_id = 2;
   string state = 3;                     // ABSENT | CONNECTING | LOGGED_ON | FAILED
   string session_id = 4;                // QuickFIX SessionID string, if any
-  string spec_fingerprint = 5;
+  string spec_fingerprint = 5;          // ignored: never filled
   int64  logged_on_at_epoch_ms = 6;
   int64  last_used_at_epoch_ms = 7;
   string error_code = 8;

@@ -99,7 +99,6 @@ public class AdminSessionController {
                 .role(entry.role().name())
                 .state(entry.state().name())
                 .sessionId(entry.sessionId().toString())
-                .specFingerprint(entry.specFingerprint())
                 .loggedOn(snapshot.isLoggedOn())
                 .nextInboundSeqNum(snapshot.getNextInboundSeqNum())
                 .nextOutboundSeqNum(snapshot.getNextOutboundSeqNum())

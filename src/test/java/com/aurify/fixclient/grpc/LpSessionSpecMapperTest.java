@@ -57,4 +57,40 @@ class LpSessionSpecMapperTest {
         assertNotEquals(base, otherSubId);
         assertNotEquals(base, otherDeliverTo);
     }
+
+    /** AES-3200: a caller's fingerprint could hide a credential change, so it is never trusted. */
+    @Test
+    void theSentFingerprintNeverHidesACredentialChange() {
+        LpSessionSpec before = sent("secret", "secret");
+        LpSessionSpec newTradingPassword = sent("other", "secret");
+        LpSessionSpec newPricingPassword = sent("secret", "other");
+
+        assertNotEquals("sent", before.specFingerprint());
+        assertNotEquals("sent", before.pricingFingerprint());
+        assertNotEquals(before.specFingerprint(), newTradingPassword.specFingerprint());
+        assertNotEquals(before.pricingFingerprint(), newPricingPassword.pricingFingerprint());
+        // Each role's fingerprint covers its own session only.
+        assertEquals(before.pricingFingerprint(), newTradingPassword.pricingFingerprint());
+        assertEquals(before.specFingerprint(), newPricingPassword.specFingerprint());
+        assertEquals("", LpSessionSpecMapper.toDomain(stonex().clearPricing().build()).pricingFingerprint());
+    }
+
+    private static LpSessionSpec sent(String tradingPassword, String pricingPassword) {
+        return LpSessionSpecMapper.toDomain(stonex()
+                .setSpecFingerprint("sent").setPricingFingerprint("sent")
+                .setTrading(stonex().getTrading().toBuilder().setPassword(tradingPassword))
+                .setPricing(stonex().getPricing().toBuilder().setPassword(pricingPassword))
+                .build());
+    }
+
+    @Test
+    void theAdminRequestFingerprintIsIgnoredToo() {
+        var session = new com.aurify.fixclient.admin.dto.EnsureSessionRequest.TradingSession(
+                "fx.example.com", 13976, "SENDER", "TARGET", "user", "secret",
+                false, true, 30, null, null, null, null);
+        var request = new com.aurify.fixclient.admin.dto.EnsureSessionRequest(
+                "acct-1", "fxcubic", "FIX.4.3", session, null, null, null, null, "sent", null, null, null);
+
+        assertNotEquals("sent", request.toSpec().specFingerprint());
+    }
 }

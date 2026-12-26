@@ -26,8 +26,9 @@ are ignored when empty, so other providers need no change:
 - `LpSessionSpec.deliver_to_comp_id` (14) — DeliverToCompID(128), the
   provider behind the venue (e.g. `BRKD`). Required for quotes.
 
-Include both in the caller's `spec_fingerprint` / `pricing_fingerprint`, so
-editing them relogs on; the gateway's own fallback fingerprint already does.
+Editing either one relogs on. The gateway derives its own session fingerprints:
+`spec_fingerprint` / `pricing_fingerprint` from the caller are ignored, and no
+answer carries one.
 See the README's StoneX section for a full example account.
 
 ## Quantity units

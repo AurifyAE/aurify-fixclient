@@ -30,17 +30,8 @@ public class OutboundFixDispatchService {
     private final PersistenceGateway persistenceGateway;
     private final CircuitBreakerRegistry circuitBreakerRegistry;
 
-    public void dispatch(CanonicalOutboundRequest request, OutboundPolicy policy,
-                         SessionID sessionId, String lpAccountId) {
-        try {
-            dispatchOrThrow(request, policy, sessionId, lpAccountId);
-        } catch (RuntimeException e) {
-            log.error("Outbound dispatch failed for LP account {}", lpAccountId, e);
-            persistenceGateway.persistFailedPublish(null, e);
-        }
-    }
-
-    /** Synchronous send path used by request/response adapters such as gRPC. */
+    /** The only send path. It is synchronous and throws, so no failed order is
+     *  ever swallowed. */
     public void dispatchOrThrow(CanonicalOutboundRequest request, OutboundPolicy policy,
                                 SessionID sessionId, String lpAccountId) {
         Optional<LiquidityProviderAdapter> adapterOpt = adapterRegistry.resolve(request.provider());
@@ -72,10 +63,22 @@ public class OutboundFixDispatchService {
                 persistenceGateway.persistRawOutbound(sessionId, fixMessage.toString());
                 log.info("Sent {} to market on session {}", fixMessage.getClass().getSimpleName(), sessionId);
             } else {
-                throw new IllegalStateException("Session.sendToTarget returned false for " + sessionId);
+                throw new SendAttemptedException("Session.sendToTarget returned false for " + sessionId, null);
             }
         } catch (SessionNotFound e) {
-            throw new IllegalStateException("Session not found for outbound dispatch: " + sessionId, e);
+            throw new SendAttemptedException("Session not found for outbound dispatch: " + sessionId, e);
+        } catch (SendAttemptedException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new SendAttemptedException(e.getMessage(), e);
+        }
+    }
+
+    /** The send was attempted, so the message may be stored and reach the LP
+     *  later. Every other failure here means it certainly never left. */
+    public static class SendAttemptedException extends IllegalStateException {
+        SendAttemptedException(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 }

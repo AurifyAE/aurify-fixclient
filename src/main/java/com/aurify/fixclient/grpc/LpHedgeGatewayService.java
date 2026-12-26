@@ -34,6 +34,7 @@ import com.aurify.fixclient.session.SessionRole;
 import com.aurify.fixclient.session.SessionState;
 import com.google.protobuf.TextFormat;
 import io.grpc.Context;
+import io.grpc.Deadline;
 import io.grpc.Status;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
@@ -49,10 +50,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The gateway's only inbound contract.
@@ -68,6 +72,8 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
 
     /** Headroom kept back from the caller's deadline so our answer wins the race. */
     private static final long RESPONSE_MARGIN_MS = 500L;
+    /** Less than this left on the caller's deadline and the order is not sent. */
+    private static final long MIN_SEND_DEADLINE_MS = 1_000L;
 
     private final OutboundFixDispatchService dispatchService;
     private final PendingOrderRegistry pendingOrders;
@@ -78,9 +84,36 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
     private final PricingSessionSubscribers pricingSubscribers;
     private final OrderLatencyTracker latencyTracker;
 
+    /** Orders not yet answered: a shutdown waits for these. */
+    private final AtomicInteger openSubmits = new AtomicInteger();
+
+    int openSubmits() {
+        return openSubmits.get();
+    }
+
     @Override
     public void submitMarketOrder(SubmitMarketOrderRequest request,
                                   StreamObserver<SubmitMarketOrderResponse> observer) {
+        openSubmits.incrementAndGet();
+        CompletionStage<?> answered = CompletableFuture.completedFuture(null);
+        try {
+            answered = submit(request, observer);
+        } finally {
+            // Also runs when writing the answer fails, e.g. the caller has gone.
+            answered.whenComplete((ignored, error) -> openSubmits.decrementAndGet());
+        }
+    }
+
+    /** The caller has cancelled, or has too little deadline left to hear an answer. */
+    private static boolean callerGaveUp() {
+        Deadline deadline = Context.current().getDeadline();
+        return Context.current().isCancelled()
+                || (deadline != null && deadline.timeRemaining(TimeUnit.MILLISECONDS) < MIN_SEND_DEADLINE_MS);
+    }
+
+    /** The returned stage completes once the answer has been written. */
+    private CompletionStage<?> submit(SubmitMarketOrderRequest request,
+                                      StreamObserver<SubmitMarketOrderResponse> observer) {
         long receivedNanos = System.nanoTime();
         long receivedEpochMs = System.currentTimeMillis();
         log.info("Received SubmitMarketOrder: {}", redacted(request));
@@ -104,6 +137,14 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
             // waits on the original and would only distort the stages.
             OrderLatencyTracker.Timeline timeline = null;
             if (registration.isOwner()) {
+                // Checked by the owner only: a duplicate of an order already at
+                // the LP must never be told it was not sent.
+                if (callerGaveUp()) {
+                    pendingOrders.discard(request.getIdempotencyKey(), clOrdId);
+                    observer.onNext(failure("FIX_NOT_SENT", "Caller cancelled or out of time before the send"));
+                    observer.onCompleted();
+                    return CompletableFuture.completedFuture(null);
+                }
                 timeline = latencyTracker.start(clOrdId, spec.provider(), receivedNanos, sessionReadyNanos, coldSession);
                 try {
                     dispatchService.dispatchOrThrow(
@@ -114,16 +155,17 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
                     timeline.markSent();
                 } catch (RuntimeException e) {
                     pendingOrders.discard(request.getIdempotencyKey(), clOrdId);
-                    observer.onNext(failure("FIX_SEND_FAILED", e.getMessage()));
+                    observer.onNext(failure(e instanceof OutboundFixDispatchService.SendAttemptedException
+                            ? "FIX_SEND_FAILED" : "FIX_NOT_SENT", e.getMessage()));
                     observer.onCompleted();
                     latencyTracker.finish(timeline, "send_failed");
-                    return;
+                    return CompletableFuture.completedFuture(null);
                 }
             }
 
             OrderLatencyTracker.Timeline ownTimeline = timeline;
             long timeoutMs = timeoutMs();
-            registration.getFuture().orTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            return registration.getFuture().orTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                     .whenComplete((report, error) -> {
                         if (error != null) {
                             log.warn("SubmitMarketOrder {} did not settle within {}ms: {}",
@@ -150,6 +192,7 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
             observer.onError(Status.INTERNAL.withDescription("Unable to submit market order")
                     .withCause(e).asRuntimeException());
         }
+        return CompletableFuture.completedFuture(null);
     }
 
     /** Connectivity check: logs on without sending an order. */
@@ -402,6 +445,12 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
     public void closeSession(CloseSessionRequest request, StreamObserver<SessionStatusResponse> observer) {
         log.info("Received CloseSession: {}", TextFormat.printer().shortDebugString(request));
         boolean closed = sessionManager.closeSession(request.getLpAccountId(), SessionRole.TRADING);
+        if (request.getAllRoles()) {
+            closed |= sessionManager.closeSession(request.getLpAccountId(), SessionRole.PRICING);
+        }
+        if (!request.getSenderCompId().isBlank() && !request.getTargetCompId().isBlank()) {
+            closed |= sessionManager.closeByCompIds(request.getSenderCompId(), request.getTargetCompId());
+        }
         observer.onNext(SessionStatusResponse.newBuilder()
                 .setSuccess(closed)
                 .setLpAccountId(request.getLpAccountId())
@@ -628,7 +677,6 @@ public class LpHedgeGatewayService extends LpHedgeGatewayGrpc.LpHedgeGatewayImpl
                 .setLpAccountId(lpAccountId)
                 .setState(entry.state().name())
                 .setSessionId(entry.sessionId().toString())
-                .setSpecFingerprint(entry.specFingerprint())
                 .setLoggedOnAtEpochMs(entry.loggedOnAtEpochMs())
                 .setLastUsedAtEpochMs(entry.lastUsedAtEpochMs())
                 .build();

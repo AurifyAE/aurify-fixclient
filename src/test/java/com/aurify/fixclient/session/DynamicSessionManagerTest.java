@@ -4,6 +4,7 @@ import com.aurify.fixclient.config.QuickFixSessionConfigFactory;
 import com.aurify.fixclient.config.SessionLifecycleProperties;
 import com.aurify.fixclient.config.SessionMetadataRegistry;
 import com.aurify.fixclient.provider.ProviderAdapterRegistry;
+import com.aurify.fixclient.transport.GatewayFixApplication;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,8 @@ class DynamicSessionManagerTest {
     private DynamicSessionManager manager;
     private LpSessionRegistry registry;
     private final AtomicInteger acceptorLogons = new AtomicInteger();
+    /** Every raw message the LP side received, resends included. */
+    private final List<String> lpReceived = new CopyOnWriteArrayList<>();
 
     @BeforeEach
     void startAcceptorAndManager() throws Exception {
@@ -195,6 +198,19 @@ class DynamicSessionManagerTest {
         assertEquals(2, acceptorLogons.get());
     }
 
+    /** AES-3200: every closed session used to leave its initiator behind for the life of the process. */
+    @Test
+    void aClosedSessionLeavesNoInitiatorBehind() {
+        for (int i = 0; i < 2; i++) {
+            SessionID sessionId = manager.ensureSession(spec("fp-1"), SessionRole.TRADING).sessionId();
+
+            manager.closeSession("acct-1", SessionRole.TRADING);
+
+            assertEquals(0, initiator.getInitiators().stream()
+                    .filter(io -> sessionId.equals(io.getSessionID())).count());
+        }
+    }
+
     @Test
     void aSecondAccountReusingTheSameCompIdsIsRefusedImmediately() {
         manager.ensureSession(spec("fp-1"), SessionRole.TRADING);
@@ -309,7 +325,36 @@ class DynamicSessionManagerTest {
         assertTrue(registry.find("acct-once", SessionRole.TRADING).isEmpty());
     }
 
+    /** AES-3200: an order resent after a gap would be a second trade minutes later. */
+    @Test
+    void anOrderIsNeverResentOnAResendRequest() throws Exception {
+        SessionID orderSession = manager.ensureSession(spec("fp-1"), SessionRole.TRADING).sessionId();
+        quickfix.fix43.NewOrderSingle order = new quickfix.fix43.NewOrderSingle();
+        order.setString(11, "ORDER-1");
+        assertTrue(Session.sendToTarget(order, orderSession));
+        await(() -> lpReceived.stream().anyMatch(m -> m.contains("\u000135=D\u0001")));
+
+        Session.sendToTarget(new quickfix.fix43.ResendRequest(
+                        new quickfix.field.BeginSeqNo(2), new quickfix.field.EndSeqNo(0)),
+                new SessionID("FIX.4.3", "LP_TR", "AURIFY_TR"));
+        await(() -> lpReceived.stream().anyMatch(m -> m.contains("\u000135=4\u0001")));
+
+        assertTrue(lpReceived.stream().anyMatch(m ->
+                        m.contains("\u000135=4\u0001") && m.contains("\u0001123=Y\u0001")),
+                "the order's sequence number must be gap filled: " + lpReceived);
+        assertEquals(1, lpReceived.stream().filter(m -> m.contains("\u000135=D\u0001")).count(),
+                "the order must reach the LP exactly once: " + lpReceived);
+    }
+
     // --- fixtures -----------------------------------------------------------
+
+    private static void await(java.util.function.BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (!condition.getAsBoolean() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20);
+        }
+        assertTrue(condition.getAsBoolean(), "timed out waiting for the FIX exchange");
+    }
 
     private LpSessionSpec spec(String fingerprint) {
         return new LpSessionSpec(
@@ -378,7 +423,13 @@ class DynamicSessionManagerTest {
 
         return new SocketAcceptor(
                 new NoOpApplication(acceptorLogons::incrementAndGet),
-                new MemoryStoreFactory(), settings, new DefaultMessageFactory());
+                new MemoryStoreFactory(), settings, sessionId2 -> new Log() {
+                    @Override public void clear() { }
+                    @Override public void onIncoming(String message) { lpReceived.add(message); }
+                    @Override public void onOutgoing(String message) { }
+                    @Override public void onEvent(String text) { }
+                    @Override public void onErrorEvent(String text) { }
+                }, new DefaultMessageFactory());
     }
 
     private void startInitiatorSide() throws ConfigError {
@@ -416,7 +467,10 @@ class DynamicSessionManagerTest {
         @Override public void onLogout(SessionID sessionId) { }
         @Override public void toAdmin(Message message, SessionID sessionId) { }
         @Override public void fromAdmin(Message message, SessionID sessionId) { }
-        @Override public void toApp(Message message, SessionID sessionId) { }
+        /** The gateway's real outbound hook, so the tests send as production does. */
+        @Override public void toApp(Message message, SessionID sessionId) throws DoNotSend {
+            new GatewayFixApplication(null, null, null, null, null, null, null).toApp(message, sessionId);
+        }
         @Override public void fromApp(Message message, SessionID sessionId) { }
     }
 }

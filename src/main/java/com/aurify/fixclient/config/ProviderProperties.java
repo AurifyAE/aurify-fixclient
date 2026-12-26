@@ -20,7 +20,6 @@ public class ProviderProperties {
     @Data
     public static class Pipeline {
         private int inboundQueueCapacity = 10_000;
-        private int outboundQueueCapacity = 5_000;
         private String overflowStrategy = "DROP_OLDEST";
     }
 
