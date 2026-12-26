@@ -67,7 +67,8 @@ from_github() {
 
     local tmp
     tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' EXIT
+    # Expanded now: $tmp is local and gone by the time the EXIT trap runs.
+    trap "rm -rf '$tmp'" EXIT
 
     echo "Downloading $tag ..."
     for file in fix-gateway.jar fix-gateway.jar.sha256 deploy.sh update.sh; do
